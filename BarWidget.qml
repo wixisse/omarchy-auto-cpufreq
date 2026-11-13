@@ -8,25 +8,23 @@ import "Model.js" as Model
 
 // Auto CPU Freq — bar widget.
 //
-// A clone of the built-in omarchy.power widget (battery hero, progress bar and
-// stats) whose power section drives auto-cpufreq instead of
-// power-profiles-daemon. The auto-cpufreq state is read from the plugin's
-// shared service; the battery hero keeps using UPower for the bar icon and the
-// stock omarchy-battery-status/omarchy-system-stats helpers for the details.
+// The backend is unchanged: the shared Service.qml polls
+// bin/autocpufreq-status and the battery details come from
+// omarchy-battery-status. The popover borrows preamp's design language: its
+// own theme Tokens, PText, thin LineBar tracks, sections split by hairlines
+// and chips filled with the accent.
 Panel {
   id: root
 
   moduleName: "othmane-wadi.autocpufreq"
   ipcTarget: moduleName
   // manageIpc: false so this panel can own the single IpcHandler the target
-  // permits — needed for the refresh() method below.
+  // permits — needed for refresh() and togglePercentage() below.
   manageIpc: false
 
   property var batteryInfo: ({})
-  property var systemInfo: ({})
   property var localState: ({})
   property int modeIndex: 0
-  property int turboIndex: 0
   property bool cursorActive: false
 
   readonly property bool vertical: bar ? bar.vertical : false
@@ -47,11 +45,12 @@ Panel {
   readonly property string turboOverride: st.turbo_override || "auto"
 
   readonly property bool showPercentage: setting("showPercentage", false) === true
-  readonly property real openPanelIndicatorWidth: showPercentage && !button.vertical ? button.glyphPaintedWidth : 0
   readonly property bool batteryPresent: {
     var device = UPower.displayDevice
     return !!(device && device.isPresent)
   }
+
+  Tokens { id: pal }
 
   function upowerStates() {
     return {
@@ -71,12 +70,20 @@ Panel {
     setMode(modes[modeIndex].id)
   }
 
+  function modeLabel() {
+    return Model.modeLabel(UPower.displayDevice, root.discharging, upowerStates())
+  }
+
   function batteryIcon() {
     return Model.batteryIcon(UPower.displayDevice, root.discharging, upowerStates())
   }
 
-  function modeLabel() {
-    return Model.modeLabel(UPower.displayDevice, root.discharging, upowerStates())
+  function tooltip() {
+    var state = !root.installed ? "not installed"
+      : !root.daemonActive ? "stopped"
+      : Model.pretty(root.force)
+    var charge = root.batteryPresent ? " · " + Math.round(root.batteryFraction * 100) + "%" : ""
+    return "Auto CPU Freq · " + state + charge
   }
 
   readonly property bool fullyCharged: {
@@ -98,7 +105,6 @@ Panel {
     var d = UPower.displayDevice
     return d && d.isPresent && !UPower.onBattery && !root.batteryFlowIdle
   }
-  readonly property color batteryFillColor: bar ? bar.foreground : Color.foreground
 
   readonly property var chargingPhrases: [
     "Pumping power", "Injecting electrons", "Pouring juice",
@@ -125,16 +131,14 @@ Panel {
   function refresh() {
     if (!root.batteryPresent) return
     if (!batteryProc.running) batteryProc.running = true
-    if (!systemProc.running) systemProc.running = true
     if (svc) svc.refresh()
     else if (!statusProc.running) statusProc.running = true
   }
 
-  function updateKeyValue(raw, targetName) {
+  function updateBattery(raw) {
     var next = Model.parseKeyValue(raw)
     if (Object.keys(next).length === 0) return
-    if (targetName === "battery") batteryInfo = next
-    else systemInfo = next
+    batteryInfo = next
   }
 
   function updateLocalState(raw) {
@@ -199,13 +203,7 @@ Panel {
   Process {
     id: batteryProc
     command: ["omarchy-battery-status", "--shell"]
-    stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.updateKeyValue(text, "battery") }
-  }
-
-  Process {
-    id: systemProc
-    command: ["omarchy-system-stats"]
-    stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.updateKeyValue(text, "system") }
+    stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.updateBattery(text) }
   }
 
   Process {
@@ -258,15 +256,24 @@ Panel {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: root.showPercentage && !vertical
-      ? Math.round(root.batteryFraction * 100) + "% " + root.batteryIcon()
-      : root.batteryIcon()
+    text: root.batteryIcon()
+    labelText: root.showPercentage && !vertical
+      ? Math.round(root.batteryFraction * 100) + "%"
+      : ""
     slotSize: Style.bar.iconSlot * (root.showPercentage && !vertical ? 2 : 1)
-    tooltipText: ""
+    tooltipText: root.tooltip()
+
     onPressed: function(b) {
       if (!root.batteryPresent) return
       if (b === Qt.RightButton) root.togglePercentage()
       else root.toggle()
+    }
+
+    Rectangle {
+      anchors.fill: parent
+      z: -1
+      color: pal.hl
+      visible: root.opened
     }
   }
 
@@ -276,13 +283,15 @@ Panel {
     owner: root
     bar: root.bar
     open: root.opened && root.batteryPresent
+    padding: 0
     focusTarget: keyCatcher
-    contentWidth: panel.fittedContentWidth(Style.space(400))
+    contentWidth: panel.fittedContentWidth(384)
     contentHeight: panel.fittedContentHeight(column.implicitHeight)
 
     PanelKeyCatcher {
       id: keyCatcher
       anchors.fill: parent
+      implicitHeight: column.implicitHeight
       onMoveRequested: function(dx, dy) {
         if (!root.cursorActive) { root.cursorActive = true; return }
         if (dx !== 0) root.selectProfileByDelta(dx)
@@ -294,146 +303,126 @@ Panel {
 
       Column {
         id: column
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
-        spacing: Style.space(14)
+        width: parent.width
 
-        // ---------- Hero: battery icon · status · percentage ----------
-        Item {
-          width: parent.width
-          implicitHeight: Math.max(heroIcon.implicitHeight, heroLabels.implicitHeight, heroPercent.implicitHeight)
-
-          Text {
-            id: heroIcon
-            textFormat: Text.PlainText
-            text: root.batteryIcon()
-            color: root.bar.foreground
-            font.family: root.bar.fontFamily
-            font.pixelSize: Style.font.display
-            anchors.left: parent.left
-            anchors.verticalCenter: parent.verticalCenter
-            Behavior on color { ColorAnimation { duration: 200 } }
-          }
-
-          Column {
-            id: heroLabels
-            anchors.left: heroIcon.right
-            anchors.leftMargin: Style.space(14)
-            anchors.right: heroPercent.left
-            anchors.rightMargin: Style.space(10)
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: Style.space(2)
+        // ---------- Hero: mark · state · battery percentage ----------
+        Section {
+          Item {
+            width: parent.width
+            height: Math.max(heroMark.height, heroText.implicitHeight, heroPercent.height)
 
             Text {
-              text: "Auto CPU Freq"
-              color: root.bar.foreground
-              font.family: root.bar.fontFamily
-              font.pixelSize: Style.font.title
-              font.bold: true
-              elide: Text.ElideRight
-              width: parent.width
+              id: heroMark
+              anchors.left: parent.left
+              anchors.verticalCenter: parent.verticalCenter
+              color: pal.fg
+              font.family: Style.font.family
+              font.pixelSize: 24
+              renderType: Text.NativeRendering
+              text: root.batteryIcon()
             }
 
-            Text {
-              id: heroStatus
-              textFormat: Text.PlainText
-              text: root.heroStatusText.toUpperCase()
-              color: Qt.darker(root.bar.foreground, 1.4)
-              font.family: root.bar.fontFamily
-              font.pixelSize: Style.font.caption
-              font.bold: true
-              font.letterSpacing: 1.2
-              elide: Text.ElideRight
-              width: parent.width
+            Column {
+              id: heroText
+              anchors.left: heroMark.right
+              anchors.leftMargin: 12
+              anchors.right: heroPercent.left
+              anchors.rightMargin: 8
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: 1
+
+              PText {
+                width: parent.width
+                elide: Text.ElideRight
+                color: pal.fg
+                font.pixelSize: 14
+                text: "Auto CPU Freq"
+              }
+
+              PText {
+                id: heroStatus
+                width: parent.width
+                elide: Text.ElideRight
+                color: pal.mu
+                font.pixelSize: 12
+                text: root.heroStatusText.toUpperCase()
+              }
             }
-          }
 
-          Text {
-            id: heroPercent
-            textFormat: Text.PlainText
-            text: root.batteryInfo.percentage || "—"
-            color: root.bar.foreground
-            font.family: root.bar.fontFamily
-            font.pixelSize: Style.font.displayLarge
-            font.bold: true
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            Behavior on color { ColorAnimation { duration: 200 } }
-          }
-        }
-
-        // ---------- Battery progress bar ----------
-        Item {
-          width: parent.width
-          implicitHeight: Style.space(8)
-
-          Rectangle {
-            id: barTrack
-            anchors.fill: parent
-            radius: height / 2
-            color: Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.12)
-          }
-
-          Rectangle {
-            id: barFill
-            anchors.left: barTrack.left
-            anchors.verticalCenter: barTrack.verticalCenter
-            height: barTrack.height
-            radius: barTrack.radius
-            color: root.batteryFillColor
-            width: Math.max(barTrack.height, barTrack.width * root.batteryFraction)
-            Behavior on width { NumberAnimation { duration: 320; easing.type: Easing.OutCubic } }
-            Behavior on color { ColorAnimation { duration: 220 } }
-
-            SequentialAnimation on opacity {
-              running: root.charging && !root.fullyCharged && root.opened
-              loops: Animation.Infinite
-              alwaysRunToEnd: true
-              NumberAnimation { from: 1.0; to: 0.55; duration: 950; easing.type: Easing.InOutSine }
-              NumberAnimation { from: 0.55; to: 1.0; duration: 950; easing.type: Easing.InOutSine }
+            PText {
+              id: heroPercent
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              color: pal.fg
+              font.pixelSize: 28
+              text: root.batteryInfo.percentage || "—"
             }
           }
         }
+        Rule { color: pal.ln }
 
-        // ---------- Battery stats ----------
-        Row {
-          visible: root.batteryInfo.percentage !== undefined
-          width: parent.width
-          spacing: Style.space(20)
+        // ---------- Battery ----------
+        Section {
+          spacing: 8
 
-          Column {
-            width: (parent.width - parent.spacing) / 2
-            spacing: Style.spacing.labelGap
-            InfoPair { label: "Battery size"; value: root.batteryInfo.size || "" }
-            InfoPair { label: "Charge cycles"; value: root.batteryInfo.cycles || "—" }
+          Item {
+            width: parent.width
+            height: 16
+            PText {
+              font.pixelSize: 12
+              color: pal.mu
+              text: "battery"
+            }
+            PText {
+              anchors.right: parent.right
+              color: pal.fg
+              text: root.chargeThresholdActive ? "holding" : (root.batteryInfo.rate || "")
+            }
           }
 
-          Column {
-            width: (parent.width - parent.spacing) / 2
-            spacing: Style.spacing.labelGap
-            InfoPair {
-              label: root.chargeThresholdActive ? "Charge limit" : (root.discharging ? "Time left" : "Time to full")
-              value: root.chargeThresholdActive ? (root.batteryInfo.threshold || "-") : (root.batteryFlowIdle ? "-" : (root.batteryInfo.time || "—"))
+          LineBar {
+            width: parent.width
+            pal: pal
+            fraction: root.batteryFraction
+            fill: root.batteryFlowIdle ? pal.mu : (root.discharging ? pal.yl : pal.ac)
+          }
+
+          Row {
+            width: parent.width
+            spacing: 20
+
+            Column {
+              width: (parent.width - parent.spacing) / 2
+              spacing: 4
+              InfoPair { label: "Battery size"; value: root.batteryInfo.size || "" }
+              InfoPair { label: "Charge cycles"; value: root.batteryInfo.cycles || "—" }
             }
-            InfoPair {
-              label: root.chargeThresholdActive ? "Battery state" : (root.discharging ? "Discharging" : "Charging")
-              value: root.chargeThresholdActive ? "Holding" : (root.batteryFull ? "-" : (root.batteryInfo.rate || ""))
+
+            Column {
+              width: (parent.width - parent.spacing) / 2
+              spacing: 4
+              InfoPair {
+                label: root.chargeThresholdActive ? "Charge limit" : (root.discharging ? "Time left" : "Time to full")
+                value: root.chargeThresholdActive ? (root.batteryInfo.threshold || "-") : (root.batteryFlowIdle ? "-" : (root.batteryInfo.time || "—"))
+              }
+              InfoPair {
+                label: root.chargeThresholdActive ? "Battery state" : (root.discharging ? "Discharging" : "Charging")
+                value: root.chargeThresholdActive ? "Holding" : (root.batteryFull ? "-" : (root.batteryInfo.rate || ""))
+              }
             }
           }
         }
-
-        PanelSeparator { foreground: root.bar.foreground }
+        Rule { color: pal.ln }
 
         // ---------- auto-cpufreq ----------
-        Column {
-          width: parent.width
-          spacing: Style.space(10)
+        Section {
+          spacing: 10
 
-          PanelSectionHeader {
-            text: "AUTO CPU FREQ"
-            foreground: root.bar.foreground
-            fontFamily: root.bar.fontFamily
+          PText {
+            width: parent.width
+            font.pixelSize: 12
+            color: pal.mu
+            text: "auto-cpufreq"
           }
 
           InfoPair {
@@ -446,27 +435,25 @@ Panel {
           Row {
             id: modeRow
             width: parent.width
-            spacing: Style.space(6)
+            spacing: 6
             readonly property real cellWidth: root.modes.length > 0
               ? (width - spacing * (root.modes.length - 1)) / root.modes.length
               : 0
 
             Repeater {
               model: root.modes
-              ChoiceChip {
+              Chip {
                 required property var modelData
                 required property int index
                 width: modeRow.cellWidth
                 option: modelData
                 isSelected: root.force === modelData.id
                 cursorHere: root.cursorActive && root.modeIndex === index
-                onPicked: root.setMode(modelData.id)
-                onHovered: function(h) {
-                  if (h) {
-                    root.cursorActive = true
-                    root.modeIndex = index
-                  }
+                onHoveredChanged: if (hovered) {
+                  root.cursorActive = true
+                  root.modeIndex = index
                 }
+                onPicked: root.setMode(modelData.id)
               }
             }
           }
@@ -476,14 +463,14 @@ Panel {
           Row {
             id: turboRow
             width: parent.width
-            spacing: Style.space(6)
+            spacing: 6
             readonly property real cellWidth: root.turboModes.length > 0
               ? (width - spacing * (root.turboModes.length - 1)) / root.turboModes.length
               : 0
 
             Repeater {
               model: root.turboModes
-              ChoiceChip {
+              Chip {
                 required property var modelData
                 width: turboRow.cellWidth
                 option: modelData
@@ -493,39 +480,38 @@ Panel {
             }
           }
 
-          Column {
+          InfoPair { label: "Governor"; value: Model.pretty(root.st.governor) }
+          InfoPair { label: "EPP"; value: Model.pretty(root.st.epp) }
+          InfoPair { label: "Platform"; value: Model.pretty(root.st.platform_profile) }
+
+          PText {
+            visible: !root.installed
             width: parent.width
-            spacing: Style.spacing.labelGap
-            InfoPair { label: "Governor"; value: Model.pretty(root.st.governor) }
-            InfoPair { label: "EPP"; value: Model.pretty(root.st.epp) }
-            InfoPair { label: "Platform"; value: Model.pretty(root.st.platform_profile) }
+            color: pal.mu
+            font.pixelSize: 12
+            wrapMode: Text.WordWrap
+            text: "Install the daemon with extras/install.sh to take over the governor."
           }
+        }
+        Rule { color: pal.ln }
+
+        // ---------- Actions ----------
+        Section {
+          spacing: 9
 
           Row {
             width: parent.width
-            spacing: Style.space(8)
+            spacing: 8
 
-            Button {
+            ActionButton {
               width: (parent.width - parent.spacing) / 2
-              text: "Live stats"
-              fontSize: Style.font.bodySmall
-              foreground: root.bar.foreground
-              fontFamily: root.bar.fontFamily
-              horizontalPadding: Style.spacing.controlPaddingX
-              verticalPadding: Style.spacing.controlPaddingY + Style.space(2)
-              bordered: true
+              label: "Live stats"
               onClicked: { root.openTerminal("stats"); root.close() }
             }
 
-            Button {
+            ActionButton {
               width: (parent.width - parent.spacing) / 2
-              text: "Monitor"
-              fontSize: Style.font.bodySmall
-              foreground: root.bar.foreground
-              fontFamily: root.bar.fontFamily
-              horizontalPadding: Style.spacing.controlPaddingX
-              verticalPadding: Style.spacing.controlPaddingY + Style.space(2)
-              bordered: true
+              label: "Monitor"
               enabled: root.installed
               onClicked: { root.openTerminal("monitor"); root.close() }
             }
@@ -535,69 +521,116 @@ Panel {
     }
   }
 
-  // Pick-one chip. The kit's plain Button paints its selected state from the
-  // theme's `selected-color` token, which defaults to the (grey/white)
-  // foreground — so a chosen option barely reads. Instead: a soft accent tint
-  // with accent text and a hairline accent border. Coloured enough to stand
-  // out, light enough that the label stays legible.
-  component ChoiceChip: Button {
+  component Rule: Rectangle {
+    width: parent ? parent.width : 0
+    height: 1
+  }
+
+  // A block with the popover's 14 px side inset and its own vertical padding,
+  // split from the next one by a hairline, as preamp lays out its sections.
+  component Section: Item {
+    default property alias content: inner.data
+    property real spacing: 0
+    property real padY: 12
+    width: parent ? parent.width : 0
+    height: inner.implicitHeight + padY * 2
+
+    Column {
+      id: inner
+      x: 14
+      y: parent.padY
+      width: parent.width - 28
+      spacing: parent.spacing
+    }
+  }
+
+  // Pick-one chip. Filled with the accent when chosen, a hairline border
+  // otherwise, and the border brightens while the keyboard or pointer is here.
+  component Chip: Rectangle {
     id: chip
 
     property var option: null
     property bool isSelected: false
     property bool cursorHere: false
+    readonly property bool hovered: area.containsMouse
 
     signal picked()
 
-    text: chip.option ? String(chip.option.label) : ""
-    iconText: chip.option && chip.option.icon ? String(chip.option.icon) : ""
-    iconSize: Style.font.title
-    fontSize: Style.font.bodySmall
-    fontFamily: root.bar.fontFamily
-    horizontalPadding: Style.spacing.controlPaddingX
-    verticalPadding: Style.spacing.controlPaddingY + Style.space(2)
-    bordered: true
+    height: 24
+    radius: Style.cornerRadius
+    color: chip.isSelected ? pal.ac : "transparent"
+    border.width: 1
+    border.color: chip.isSelected ? pal.ac : (chip.cursorHere || chip.hovered ? pal.fg : pal.ln)
 
-    selected: chip.isSelected
-    hasCursor: chip.cursorHere
+    PText {
+      anchors.centerIn: parent
+      color: chip.isSelected ? pal.bg : pal.fg
+      text: chip.option ? String(chip.option.label) : ""
+    }
 
-    color: chip.isSelected
-      ? Util.alpha(Color.accent, 0.16)
-      : chip.hot ? Style.hoverFillFor(root.bar.foreground, Color.accent)
-      : chip.background
-    foreground: chip.isSelected ? Color.accent : root.bar.foreground
-    borderSpec: chip.isSelected
-      ? Border.controlSpec("normal", Color.accent, Color.accent)
-      : chip.hot ? Border.controlSpec("hover-cursor", root.bar.foreground, Color.accent)
-      : Border.controlSpec("normal", root.bar.foreground, Color.accent)
-
-    onClicked: chip.picked()
+    MouseArea {
+      id: area
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      onClicked: chip.picked()
+    }
   }
 
-  component InfoPair: Row {
+  component ActionButton: Rectangle {
+    id: act
+
+    property string label: ""
+    signal clicked()
+
+    height: 24
+    radius: Style.cornerRadius
+    color: "transparent"
+    border.width: 1
+    border.color: !act.enabled ? pal.ln : (area.containsMouse ? pal.fg : pal.ln)
+
+    PText {
+      anchors.centerIn: parent
+      color: act.enabled ? pal.fg : pal.mu
+      text: act.label
+    }
+
+    MouseArea {
+      id: area
+      anchors.fill: parent
+      hoverEnabled: true
+      enabled: act.enabled
+      cursorShape: Qt.PointingHandCursor
+      onClicked: act.clicked()
+    }
+  }
+
+  component InfoPair: Item {
     property string label: ""
     property string value: ""
 
-    width: parent.width
-    spacing: Style.space(8)
+    width: parent ? parent.width : 0
+    height: Math.max(labelText.implicitHeight, valueText.implicitHeight)
 
-    InfoLabel { text: label }
-    Item { width: Math.max(0, parent.width - parent.children[0].implicitWidth - parent.children[2].implicitWidth - parent.spacing * 2); height: 1 }
-    InfoValue { text: value }
-  }
+    PText {
+      id: labelText
+      anchors.left: parent.left
+      anchors.verticalCenter: parent.verticalCenter
+      color: pal.mu
+      font.pixelSize: 12
+      text: parent.label
+    }
 
-  component InfoLabel: Text {
-    textFormat: Text.PlainText
-    color: root.bar.foreground
-    opacity: 0.6
-    font.family: root.bar.fontFamily
-    font.pixelSize: Style.font.bodySmall
-  }
-
-  component InfoValue: Text {
-    textFormat: Text.PlainText
-    color: root.bar.foreground
-    font.family: root.bar.fontFamily
-    font.pixelSize: Style.font.bodySmall
+    PText {
+      id: valueText
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      width: Math.max(0, parent.width - labelText.implicitWidth - 16)
+      horizontalAlignment: Text.AlignRight
+      elide: Text.ElideRight
+      color: pal.fg
+      font.pixelSize: 12
+      text: parent.value
+    }
   }
 }
