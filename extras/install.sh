@@ -11,17 +11,18 @@
 #   bash extras/install.sh
 #
 # Options:
-#   --no-plugin     Leave Omarchy plugin/bar configuration alone.
-#   --no-helper     Do not install the privileged helper.
-#   --keep-power    Leave power-profiles-daemon enabled (not recommended).
-#   --daemon-only   Backend only: same as --no-plugin --no-helper.
-#   -h, --help      Show this help.
+#   --no-plugin             Leave Omarchy plugin/bar configuration alone.
+#   --no-helper             Do not install the privileged helper.
+#   --keep-power            Leave power-profiles-daemon enabled (not recommended).
+#   --keep-battery-plugins  Keep the built-in omarchy.power/omarchy.battery plugins.
+#   --daemon-only           Backend only: same as --no-plugin --no-helper.
+#   -h, --help              Show this help.
 set -euo pipefail
 
 PLUGIN_ID=othmane-wadi.autocpufreq
 HELPER=/usr/local/bin/autocpufreq-priv
 SUDOERS=/etc/sudoers.d/autocpufreq
-AUR_URL=https://aur.archlinux.org/auto-cpufreq.git
+AUR_SNAPSHOT=https://aur.archlinux.org/cgit/aur.git/snapshot/auto-cpufreq.tar.gz
 
 SELF_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 PLUGIN_DIR=$(cd -- "$SELF_DIR/.." && pwd)
@@ -29,6 +30,7 @@ PLUGIN_DIR=$(cd -- "$SELF_DIR/.." && pwd)
 NO_PLUGIN=0
 NO_HELPER=0
 KEEP_POWER=0
+KEEP_BATTERY=0
 
 usage() {
   cat <<'EOF'
@@ -38,11 +40,12 @@ Installs the auto-cpufreq backend, installs the privileged helper, and wires
 this plugin into the Omarchy bar. Safe to re-run.
 
 Options:
-  --no-plugin     Leave Omarchy plugin/bar configuration alone.
-  --no-helper     Do not install the privileged helper.
-  --keep-power    Leave power-profiles-daemon enabled (not recommended).
-  --daemon-only   Backend only: same as --no-plugin --no-helper.
-  -h, --help      Show this help.
+  --no-plugin             Leave Omarchy plugin/bar configuration alone.
+  --no-helper             Do not install the privileged helper.
+  --keep-power            Leave power-profiles-daemon enabled (not recommended).
+  --keep-battery-plugins  Keep the built-in omarchy.power/omarchy.battery plugins.
+  --daemon-only           Backend only: same as --no-plugin --no-helper.
+  -h, --help              Show this help.
 EOF
 }
 
@@ -51,6 +54,7 @@ while (( $# > 0 )); do
     --no-plugin) NO_PLUGIN=1 ;;
     --no-helper) NO_HELPER=1 ;;
     --keep-power) KEEP_POWER=1 ;;
+    --keep-battery-plugins) KEEP_BATTERY=1 ;;
     --daemon-only) NO_PLUGIN=1; NO_HELPER=1 ;;
     -h | --help) usage; exit 0 ;;
     *) printf 'install.sh: unknown option: %s\n' "$1" >&2; exit 2 ;;
@@ -91,7 +95,14 @@ elif sudo -n true 2>/dev/null; then
 elif command -v sudo >/dev/null 2>&1 && [[ -t 0 || -t 1 ]]; then
   run_root() { sudo "$@"; }
 elif command -v pkexec >/dev/null 2>&1; then
-  run_root() { pkexec env AUTOCPUFREQ_TARGET_USER="$TARGET_USER" "$@"; }
+  run_root() {
+    local rc=0
+    timeout 90 pkexec env AUTOCPUFREQ_TARGET_USER="$TARGET_USER" "$@" || rc=$?
+    if (( rc == 124 )); then
+      die "pkexec timed out. Run this installer in a terminal so sudo can ask for your password."
+    fi
+    return "$rc"
+  }
 else
   die "root access is required. Re-run in a terminal, or install sudo/polkit."
 fi
@@ -140,9 +151,10 @@ trap cleanup EXIT
 
 # --- auto-cpufreq package ---------------------------------------------------
 install_aur_package() {
-  say "auto-cpufreq is AUR-only; building it from the AUR"
-  command -v git >/dev/null 2>&1 ||
-    run_root pacman -S --needed --noconfirm git
+  say "auto-cpufreq is AUR-only; building it from the AUR snapshot"
+  if ! command -v curl >/dev/null 2>&1; then
+    run_root pacman -S --needed --noconfirm curl
+  fi
 
   if ! command -v makepkg >/dev/null 2>&1 || ! command -v fakeroot >/dev/null 2>&1 ||
     ! command -v gcc >/dev/null 2>&1 || ! command -v make >/dev/null 2>&1; then
@@ -152,8 +164,13 @@ install_aur_package() {
 
   BUILDDIR=$(run_as_user mktemp -d "${TMPDIR:-/tmp}/autocpufreq-build.XXXXXX")
   say "Fetching the AUR recipe"
-  run_as_user git clone --depth 1 "$AUR_URL" "$BUILDDIR" >/dev/null 2>&1 ||
-    die "could not fetch $AUR_URL"
+  run_as_user curl -fL --retry 3 --connect-timeout 15 \
+    -o "$BUILDDIR/aur.tar.gz" "$AUR_SNAPSHOT" ||
+    die "could not fetch $AUR_SNAPSHOT"
+  run_as_user tar -xzf "$BUILDDIR/aur.tar.gz" -C "$BUILDDIR" --strip-components=1 ||
+    die "could not unpack the AUR recipe"
+  rm -f "$BUILDDIR/aur.tar.gz"
+  [[ -f $BUILDDIR/PKGBUILD ]] || die "the AUR snapshot did not contain a PKGBUILD"
 
   local deps repo_deps=() aur_deps=() dep
   deps=$(run_as_user_in "$BUILDDIR" makepkg --printsrcinfo |
@@ -238,6 +255,11 @@ retire_power_daemon() {
 enable_service() {
   say "Enabling auto-cpufreq.service"
   if systemctl cat auto-cpufreq.service >/dev/null 2>&1; then
+    if systemctl is-enabled --quiet auto-cpufreq.service 2>/dev/null &&
+      systemctl is-active --quiet auto-cpufreq.service 2>/dev/null; then
+      ok "auto-cpufreq.service is already enabled and running"
+      return
+    fi
     run_root systemctl enable --now auto-cpufreq.service ||
       die "could not enable auto-cpufreq.service"
   else
@@ -300,6 +322,10 @@ configure_plugin() {
   esac
 
   local id
+  if (( KEEP_BATTERY )); then
+    say "Keeping the built-in battery plugins (--keep-battery-plugins)"
+    return
+  fi
   for id in omarchy.power omarchy.battery; do
     state=$(plugin_state "$id" 2>/dev/null || echo missing)
     if [[ $state == enabled ]]; then

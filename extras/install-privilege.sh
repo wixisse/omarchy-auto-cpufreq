@@ -76,8 +76,8 @@ id -u "$target_user" >/dev/null 2>&1 || {
 install -o root -g root -m 0755 "$SRC_HELPER" "$HELPER"
 
 tmp=$(mktemp)
-printf '%s ALL=(root) NOPASSWD: %s force *, %s turbo *\n' \
-  "$target_user" "$HELPER" "$HELPER" >"$tmp"
+printf '%s ALL=(root) NOPASSWD: %s force powersave, %s force performance, %s force reset, %s turbo always, %s turbo auto, %s turbo never\n' \
+  "$target_user" "$HELPER" "$HELPER" "$HELPER" "$HELPER" "$HELPER" "$HELPER" >"$tmp"
 chmod 0440 "$tmp"
 visudo -cf "$tmp" >/dev/null
 install -o root -g root -m 0440 "$tmp" "$SUDOERS"

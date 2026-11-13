@@ -5,7 +5,9 @@
 Battery, [auto-cpufreq](https://github.com/AdnanHodzic/auto-cpufreq) power state,
 and CPU tuning from the Omarchy bar.
 
-![Auto CPU Freq bar widget](preview.png)
+![Auto CPU Freq bar widget](docs/showcase.png)
+
+Listed in the [Omarchy plugin marketplace](https://omarchyplugins.com/plugin.html?id=othmane-wadi.autocpufreq).
 
 One popover for the battery hero, live battery stats, and the auto-cpufreq
 controls: governor override (Auto / Saver / Perf), turbo policy (Auto / Never /
@@ -26,7 +28,11 @@ Kinds: `service`, `bar-widget`
 
 ## Install
 
-Add the plugin and enable it:
+The marketplace listing is a **manual setup** plugin: add it, then run the
+installer once to install the backend and the privileged helper.
+
+From the [marketplace page](https://omarchyplugins.com/plugin.html?id=othmane-wadi.autocpufreq),
+or directly:
 
 ```bash
 omarchy plugin add https://github.com/wixisse/omarchy-auto-cpufreq.git --enable
@@ -50,7 +56,8 @@ omarchy plugin add "$(pwd)" --enable
 
 ### What the installer does
 
-- Installs `auto-cpufreq` (official repo, or AUR build with `makepkg`).
+- Installs `auto-cpufreq` (official repo, or the AUR snapshot built with
+  `makepkg`).
 - Disables and masks `power-profiles-daemon`; warns if TLP is running.
 - Enables and starts `auto-cpufreq.service`.
 - Installs `/usr/local/bin/autocpufreq-priv` and
@@ -62,10 +69,11 @@ omarchy plugin add "$(pwd)" --enable
 Useful flags:
 
 ```bash
-bash extras/install.sh --no-plugin    # backend + helper only
-bash extras/install.sh --no-helper    # no sudoers drop-in
-bash extras/install.sh --keep-power   # leave power-profiles-daemon alone
-bash extras/install.sh --daemon-only  # backend only
+bash extras/install.sh --no-plugin             # backend + helper only
+bash extras/install.sh --no-helper             # no sudoers drop-in
+bash extras/install.sh --keep-power            # leave power-profiles-daemon alone
+bash extras/install.sh --keep-battery-plugins  # keep the built-in battery UI
+bash extras/install.sh --daemon-only           # backend only
 ```
 
 ## Usage
@@ -79,6 +87,13 @@ bash extras/install.sh --daemon-only  # backend only
 
 ```bash
 omarchy plugin update othmane-wadi.autocpufreq
+```
+
+Re-run the installer after an update so the privileged helper matches the plugin:
+
+```bash
+cd ~/.config/omarchy/plugins/othmane-wadi.autocpufreq
+bash extras/install.sh
 ```
 
 ## Remove
@@ -126,15 +141,31 @@ sudo bash extras/install-privilege.sh --user "$USER"
 omarchy plugin validate .
 ```
 
+## Permissions and system changes
+
+The plugin itself runs as your user. The installer is the only part that needs
+root; it changes exactly these things:
+
+| Change | Why |
+| --- | --- |
+| Installs `auto-cpufreq` and enables `auto-cpufreq.service` | The backend that applies CPU power settings |
+| Masks `power-profiles-daemon` | It conflicts with auto-cpufreq |
+| Installs `/usr/local/bin/autocpufreq-priv` (root, `0755`) | Fixed-verb helper for governor/turbo overrides |
+| Installs `/etc/sudoers.d/autocpufreq` (root, `0440`) | Lets your user run only that helper without a password |
+| Enables this plugin and disables `omarchy.power` / `omarchy.battery` | One battery UI and one low-battery warning |
+
+Pass `--keep-power` or `--keep-battery-plugins` to skip the hand-off changes.
+
 ## Security
 
 Omarchy plugins run as unsandboxed code inside `omarchy-shell`. Review the code
 before enabling it.
 
-The privileged helper accepts only fixed verbs (`force powersave|performance|reset`,
-`turbo always|auto|never`) and maps each to one fixed `auto-cpufreq` invocation.
-No caller-supplied string reaches a shell or builds a path, so the sudoers
-drop-in does not grant a general-purpose root shell.
+The privileged helper accepts only two fixed verbs (`force
+powersave|performance|reset`, `turbo always|auto|never`) and maps each to one
+fixed `auto-cpufreq` invocation. The sudoers drop-in lists those six exact
+commands, with no wildcards. No caller-supplied string reaches a shell or builds
+a path, so it does not grant a general-purpose root shell.
 
 ## License
 

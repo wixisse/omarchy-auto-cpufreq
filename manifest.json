@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "othmane-wadi.autocpufreq",
   "name": "Auto CPU Freq",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": "othmane-wadi",
   "license": "MIT",
   "description": "Battery, auto-cpufreq power state, and CPU power tuning from the Omarchy bar.",
