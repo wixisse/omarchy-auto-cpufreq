@@ -339,7 +339,15 @@ verify() {
     warn "privileged helper is missing; mode/turbo changes will use pkexec"
   fi
 
-  if bash "$PLUGIN_DIR/bin/autocpufreq-status" | grep -qx $'installed\t1'; then
+  local status_ok=0 i
+  for i in 1 2 3; do
+    if bash "$PLUGIN_DIR/bin/autocpufreq-status" | grep -qx $'installed\t1'; then
+      status_ok=1
+      break
+    fi
+    sleep 0.4
+  done
+  if (( status_ok )); then
     ok "the bar widget can read auto-cpufreq state"
   else
     warn "the bar widget could not read auto-cpufreq state"
