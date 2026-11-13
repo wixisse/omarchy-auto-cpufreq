@@ -3,77 +3,77 @@
 [![Built for Omarchy: Plugin](https://raw.githubusercontent.com/tcballard/omarchy-badges/75975e5b5bf75e7ede3764bcd2950046f7abfe2c/badges/v1/omarchy-plugin.svg)](https://github.com/tcballard/omarchy-badges)
 
 Battery, [auto-cpufreq](https://github.com/AdnanHodzic/auto-cpufreq) power state,
-and CPU power tuning from the Omarchy bar.
+and CPU tuning from the Omarchy bar.
 
 ![Auto CPU Freq bar widget](preview.png)
 
-A clone of the built-in `omarchy.power` widget (battery hero, progress bar and
-stats) whose power section drives **auto-cpufreq** instead of
-power-profiles-daemon. Pick the governor override (Auto / Saver / Perf) and the
-turbo policy (Auto / Never / Always) straight from the popout, and open the
-live `auto-cpufreq --stats` / `--monitor` views.
+One popover for the battery hero, live battery stats, and the auto-cpufreq
+controls: governor override (Auto / Saver / Perf), turbo policy (Auto / Never /
+Always), and the live `--stats` / `--monitor` views. Left-click opens it;
+right-click toggles the battery percentage beside the bar icon.
 
-Kinds: service, bar-widget
+The UI follows the **preamp** design language: theme tokens from `colors.toml`,
+hairline-separated sections, and accent-filled chips.
 
-## GitHub topics
-
-Pair this badge with `omarchy` and `omarchy-plugin` in your GitHub repository's
-About topics. The badge does not set topics automatically. Keep other relevant
-topics too. This is a community discovery convention, not marketplace approval.
+Kinds: `service`, `bar-widget`
 
 ## Requirements
 
-- Omarchy 4 with Quattro shell-plugin support.
-- The `auto-cpufreq` package (AUR `auto-cpufreq`, or the AUR helper of choice).
-    Its systemd service performs the actual CPU tuning; this plugin only reads
-    its state and sets governor/turbo overrides.
-- A privileged helper at `/usr/local/bin/autocpufreq-priv` plus a
-  `/etc/sudoers.d/autocpufreq` drop-in, installed by
-  `extras/install-privilege.sh`. Without it the plugin still works but mode/turbo
-  changes fall back to a `pkexec` prompt.
-- Do **not** run auto-cpufreq alongside TLP or power-profiles-daemon; they fight
-  over the same CPU knobs. `extras/install-daemon.sh` disables and masks
-  power-profiles-daemon for you.
+- Omarchy 4 with shell-plugin support (Arch Linux).
+- `auto-cpufreq` — the installer builds it from the AUR if it is missing.
+- No TLP or power-profiles-daemon running alongside it. The installer masks
+  power-profiles-daemon for you; TLP is only reported.
 
-## Installation
+## Install
 
-Install the plugin from this repository:
+Add the plugin and enable it:
 
 ```bash
 omarchy plugin add https://github.com/wixisse/omarchy-auto-cpufreq.git --enable
 ```
 
-For a local checkout:
+Then run the installer from the plugin folder:
+
+```bash
+cd ~/.config/omarchy/plugins/othmane-wadi.autocpufreq
+bash extras/install.sh
+```
+
+The installer is safe to re-run. It uses `sudo` when a terminal is available and
+`pkexec` otherwise, so it also works from a GUI launcher.
+
+For a local checkout, replace the `omarchy plugin add` step with:
 
 ```bash
 omarchy plugin add "$(pwd)" --enable
 ```
 
-Then install the backend once (needs an interactive sudo password, so run it in
-a terminal):
+### What the installer does
+
+- Installs `auto-cpufreq` (official repo, or AUR build with `makepkg`).
+- Disables and masks `power-profiles-daemon`; warns if TLP is running.
+- Enables and starts `auto-cpufreq.service`.
+- Installs `/usr/local/bin/autocpufreq-priv` and
+  `/etc/sudoers.d/autocpufreq` so governor/turbo changes need no password.
+- Enables this plugin on the right side of the bar.
+- Disables the built-in `omarchy.power` and `omarchy.battery` plugins so there
+  is only one battery UI and one low-battery warning.
+
+Useful flags:
 
 ```bash
-bash extras/install.sh
+bash extras/install.sh --no-plugin    # backend + helper only
+bash extras/install.sh --no-helper    # no sudoers drop-in
+bash extras/install.sh --keep-power   # leave power-profiles-daemon alone
+bash extras/install.sh --daemon-only  # backend only
 ```
 
-`extras/install.sh` is idempotent. It runs `extras/install-daemon.sh`, which
-installs the `auto-cpufreq` package, **disables and masks
-`power-profiles-daemon`** (it and auto-cpufreq both manage CPU power and must not
-run together), and enables `auto-cpufreq.service`. It then installs the
-privileged helper (`extras/install-privilege.sh`) used for mode/turbo changes.
+## Usage
 
-To install only the daemon, without the privileged helper:
-
-```bash
-bash extras/install-daemon.sh
-```
-
-## Validation and tests
-
-```bash
-./tests/run
-omarchy plugin validate .
-```
+- **Left-click** the bar icon to open the popover.
+- **Right-click** it to show or hide the battery percentage.
+- Pick **Auto / Saver / Perf** and **turbo Auto / Never / Always** from the chips.
+- Use the stats and monitor buttons to open the live auto-cpufreq views.
 
 ## Update
 
@@ -81,23 +81,60 @@ omarchy plugin validate .
 omarchy plugin update othmane-wadi.autocpufreq
 ```
 
-## Removal
+## Remove
+
+From the plugin folder, remove the helper first, then the plugin:
 
 ```bash
-omarchy plugin remove othmane-wadi.autocpufreq
 sudo bash extras/install-privilege.sh --uninstall
+omarchy plugin remove othmane-wadi.autocpufreq
+```
+
+The auto-cpufreq package and its service are left in place. Remove them with:
+
+```bash
+sudo systemctl disable --now auto-cpufreq.service
+sudo pacman -Rns auto-cpufreq
+sudo systemctl unmask power-profiles-daemon.service
+```
+
+Re-enable the built-in battery UI if you want it back:
+
+```bash
+omarchy plugin enable omarchy.power --section right
+omarchy plugin enable omarchy.battery
+```
+
+## Troubleshooting
+
+```bash
+systemctl status auto-cpufreq.service
+journalctl -u auto-cpufreq.service -f
+bash bin/autocpufreq-status
+```
+
+If mode/turbo changes prompt for a password, reinstall the helper:
+
+```bash
+sudo bash extras/install-privilege.sh --user "$USER"
+```
+
+## Validation
+
+```bash
+./tests/run
+omarchy plugin validate .
 ```
 
 ## Security
 
-Omarchy plugins run as unsandboxed code inside `omarchy-shell`. Review this
-repository and its dependencies before enabling it.
+Omarchy plugins run as unsandboxed code inside `omarchy-shell`. Review the code
+before enabling it.
 
-The privileged helper accepts only a fixed set of keywords
-(`force powersave|performance|reset`, `turbo always|auto|never`) and maps each to
-one fixed `auto-cpufreq` invocation. No caller-supplied string is passed through
-a shell or used to build a path, so the sudoers drop-in does not grant a
-general-purpose root shell.
+The privileged helper accepts only fixed verbs (`force powersave|performance|reset`,
+`turbo always|auto|never`) and maps each to one fixed `auto-cpufreq` invocation.
+No caller-supplied string reaches a shell or builds a path, so the sudoers
+drop-in does not grant a general-purpose root shell.
 
 ## License
 

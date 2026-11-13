@@ -9,9 +9,14 @@
 set -euo pipefail
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
-case "${1:-}" in
+if [[ $# -ne 2 ]]; then
+  echo "usage: autocpufreq-priv force <powersave|performance|reset> | turbo <always|auto|never>" >&2
+  exit 2
+fi
+
+case "$1" in
   force)
-    case "${2:-}" in
+    case "$2" in
       powersave | performance | reset) ;;
       *)
         echo "autocpufreq-priv: bad force argument" >&2
@@ -22,7 +27,7 @@ case "${1:-}" in
     ;;
 
   turbo)
-    case "${2:-}" in
+    case "$2" in
       always | auto | never) ;;
       *)
         echo "autocpufreq-priv: bad turbo argument" >&2
@@ -33,7 +38,7 @@ case "${1:-}" in
     ;;
 
   *)
-    echo "autocpufreq-priv: unknown action: ${1:-}" >&2
+    echo "autocpufreq-priv: unknown action: $1" >&2
     exit 2
     ;;
 esac
