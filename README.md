@@ -9,13 +9,20 @@ and CPU tuning from the Omarchy bar.
 
 Listed in the [Omarchy plugin marketplace](https://omarchyplugins.com/plugin.html?id=othmane-wadi.autocpufreq).
 
-One popover for the battery hero, live battery stats, and the auto-cpufreq
-controls: governor override (Auto / Saver / Perf), turbo policy (Auto / Never /
-Always), and the live `--stats` / `--monitor` views. Left-click opens it;
-right-click toggles the battery percentage beside the bar icon.
+One popover for the battery, the auto-cpufreq state, and the two controls that
+change behavior: governor override (Auto / Saver / Perf) and turbo policy
+(Auto / Never / Always). Left-click opens it; right-click toggles the battery
+percentage beside the bar icon.
 
-The UI follows the **preamp** design language: theme tokens from `colors.toml`,
-hairline-separated sections, and accent-filled chips.
+Two popover styles, picked in the widget settings:
+
+- **Clean** (default) — built from the shell's own panel components: battery
+  hero, charge level, time left / time to full, rate, and the two pickers.
+- **Preamp** — the original denser layout with status phrases and the live
+  `--stats` / `--monitor` views.
+
+The Clean style follows the active Omarchy theme (`shell.toml` and
+`colors.toml`); the Preamp style reads `colors.toml` directly.
 
 Kinds: `service`, `bar-widget`
 

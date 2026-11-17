@@ -50,6 +50,17 @@ Panel {
     return !!(device && device.isPresent)
   }
 
+  // Two popover layouts share one backend:
+  //   clean  — compact, native Omarchy panels and only the controls that
+  //            change something (default)
+  //   preamp — the original denser layout with phrases and live views
+  readonly property string popoverStyle: {
+    var value = String(setting("style", "Clean")).toLowerCase()
+    return value === "preamp" ? "preamp" : "clean"
+  }
+  readonly property color barFg: root.bar ? root.bar.foreground : pal.fg
+  readonly property string barFont: root.bar ? root.bar.fontFamily : Style.font.family
+
   Tokens { id: pal }
 
   function upowerStates() {
@@ -285,13 +296,18 @@ Panel {
     open: root.opened && root.batteryPresent
     padding: 0
     focusTarget: keyCatcher
-    contentWidth: panel.fittedContentWidth(384)
-    contentHeight: panel.fittedContentHeight(column.implicitHeight)
+    contentWidth: panel.fittedContentWidth(root.popoverStyle === "clean" ? 360 : 384)
+    contentHeight: panel.fittedContentHeight(
+      root.popoverStyle === "clean"
+        ? cleanColumn.implicitHeight + Style.spacing.panelGap * 2
+        : column.implicitHeight)
 
     PanelKeyCatcher {
       id: keyCatcher
       anchors.fill: parent
-      implicitHeight: column.implicitHeight
+      implicitHeight: root.popoverStyle === "clean"
+        ? cleanColumn.implicitHeight + Style.spacing.panelGap * 2
+        : column.implicitHeight
       onMoveRequested: function(dx, dy) {
         if (!root.cursorActive) { root.cursorActive = true; return }
         if (dx !== 0) root.selectProfileByDelta(dx)
@@ -303,6 +319,7 @@ Panel {
 
       Column {
         id: column
+        visible: root.popoverStyle === "preamp"
         width: parent.width
 
         // ---------- Hero: mark · state · battery percentage ----------
@@ -518,6 +535,185 @@ Panel {
           }
         }
       }
+
+      // ---------- Clean: compact, native Omarchy layout ----------
+      // Same data, fewer things on screen: battery state, charge level, the
+      // two pickers that change behavior, and the daemon's own status.
+      Column {
+        id: cleanColumn
+        visible: root.popoverStyle === "clean"
+        x: 14
+        y: Style.spacing.panelGap
+        width: parent.width - 28
+        spacing: Style.spacing.panelGap
+
+        // Battery icon · title/state · percentage
+        Item {
+          width: parent.width
+          implicitHeight: Math.max(cleanIcon.implicitHeight, cleanLabels.implicitHeight, cleanPercent.implicitHeight)
+
+          Text {
+            id: cleanIcon
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            text: root.batteryIcon()
+            color: root.barFg
+            font.family: root.barFont
+            font.pixelSize: Style.font.display
+          }
+
+          Column {
+            id: cleanLabels
+            anchors.left: cleanIcon.right
+            anchors.leftMargin: Style.space(14)
+            anchors.right: cleanPercent.left
+            anchors.rightMargin: Style.space(10)
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Style.space(2)
+
+            Text {
+              width: parent.width
+              text: "Battery"
+              color: root.barFg
+              font.family: root.barFont
+              font.pixelSize: Style.font.title
+              font.bold: true
+              elide: Text.ElideRight
+            }
+
+            Text {
+              width: parent.width
+              text: root.modeLabel().toUpperCase()
+              color: Qt.darker(root.barFg, 1.4)
+              font.family: root.barFont
+              font.pixelSize: Style.font.caption
+              font.bold: true
+              font.letterSpacing: 1.2
+              elide: Text.ElideRight
+            }
+          }
+
+          Text {
+            id: cleanPercent
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            text: root.batteryInfo.percentage || "—"
+            color: root.barFg
+            font.family: root.barFont
+            font.pixelSize: Style.font.displayLarge
+            font.bold: true
+          }
+        }
+
+        // Charge level
+        Item {
+          width: parent.width
+          implicitHeight: Style.space(4)
+
+          Rectangle {
+            id: cleanTrack
+            anchors.fill: parent
+            radius: height / 2
+            color: Qt.rgba(root.barFg.r, root.barFg.g, root.barFg.b, 0.12)
+          }
+
+          Rectangle {
+            anchors.left: cleanTrack.left
+            anchors.verticalCenter: cleanTrack.verticalCenter
+            height: cleanTrack.height
+            radius: cleanTrack.radius
+            color: root.barFg
+            width: Math.max(cleanTrack.height, cleanTrack.width * root.batteryFraction)
+            Behavior on width {
+              NumberAnimation { duration: Style.duration(320); easing.type: Easing.OutCubic }
+            }
+          }
+        }
+
+        // Time and flow
+        Column {
+          width: parent.width
+          spacing: Style.spacing.labelGap
+
+          CleanPair {
+            label: "Time left"
+            value: root.discharging ? (root.batteryInfo.time || "—") : "—"
+          }
+
+          CleanPair {
+            label: "Time to full"
+            value: !root.discharging && !root.batteryFlowIdle ? (root.batteryInfo.time || "—") : "—"
+          }
+
+          CleanPair {
+            label: "Rate"
+            value: root.batteryFlowIdle ? "-" : (root.batteryInfo.rate || "—")
+          }
+        }
+
+        PanelSeparator { foreground: root.barFg }
+
+        // Governor override
+        Column {
+          width: parent.width
+          spacing: Style.spacing.xl
+
+          PanelSectionHeader {
+            text: "POWER MODE"
+            foreground: root.barFg
+            fontFamily: root.barFont
+          }
+
+          Segmented {
+            width: parent.width
+            options: root.modes
+            value: root.force
+            cursorIndex: root.cursorActive ? root.modeIndex : -1
+            onPicked: function(id) { root.setMode(id) }
+            onHoveredIndex: function(index) {
+              root.cursorActive = true
+              root.modeIndex = index
+            }
+          }
+        }
+
+        // Turbo policy
+        Column {
+          width: parent.width
+          spacing: Style.spacing.xl
+
+          PanelSectionHeader {
+            text: "TURBO BOOST"
+            foreground: root.barFg
+            fontFamily: root.barFont
+          }
+
+          Segmented {
+            width: parent.width
+            options: root.turboModes
+            value: root.turboOverride
+            onPicked: function(id) { root.setTurbo(id) }
+          }
+        }
+
+        PanelSeparator { foreground: root.barFg }
+
+        // Daemon state
+        CleanPair {
+          label: "auto-cpufreq" + (root.version ? " " + root.version : "")
+          value: root.installed ? (root.daemonActive ? "Running" : "Stopped") : "Not installed"
+        }
+
+        Text {
+          visible: !root.installed
+          width: parent.width
+          text: "Run extras/install.sh to install the daemon and enable these controls."
+          color: Qt.darker(root.barFg, 1.4)
+          font.family: root.barFont
+          font.pixelSize: Style.font.bodySmall
+          wrapMode: Text.WordWrap
+        }
+      }
     }
   }
 
@@ -582,7 +778,6 @@ Panel {
 
     property string label: ""
     signal clicked()
-
     height: 24
     radius: Style.cornerRadius
     color: "transparent"
@@ -602,6 +797,101 @@ Panel {
       enabled: act.enabled
       cursorShape: Qt.PointingHandCursor
       onClicked: act.clicked()
+    }
+  }
+
+  // Equal-width row of native Omarchy buttons. The clean style uses it for
+  // the governor and turbo pickers so they match the rest of the shell.
+  component Segmented: Row {
+    id: seg
+
+    property var options: []
+    property string value: ""
+    property int cursorIndex: -1
+
+    signal picked(string id)
+    signal hoveredIndex(int index)
+
+    spacing: Style.spacing.md
+    readonly property real cellWidth: options.length > 0
+      ? (width - spacing * (options.length - 1)) / options.length
+      : 0
+
+    Repeater {
+      model: seg.options
+
+      delegate: Item {
+        id: cell
+        required property var modelData
+        required property int index
+
+        width: seg.cellWidth
+        height: chip.implicitHeight
+
+        // The kit's selected fill is deliberately subtle. Lift it a little
+        // so the current option is obvious at a glance without going full
+        // accent.
+        Rectangle {
+          anchors.fill: parent
+          radius: Style.cornerRadius
+          visible: chip.selected
+          color: Qt.rgba(root.barFg.r, root.barFg.g, root.barFg.b, 0.12)
+        }
+
+        Button {
+          id: chip
+          anchors.fill: parent
+          text: String(cell.modelData.label)
+          iconText: String(cell.modelData.icon || "")
+          iconSize: Style.font.bodySmall
+          fontSize: Style.font.bodySmall
+          fontFamily: root.barFont
+          foreground: root.barFg
+          background: "transparent"
+          bordered: true
+          selected: seg.value === String(cell.modelData.id)
+          hasCursor: seg.cursorIndex === cell.index
+          horizontalPadding: Style.spacing.controlPaddingX
+          verticalPadding: Style.spacing.controlPaddingY + Style.space(2)
+          onClicked: seg.picked(String(cell.modelData.id))
+          onHovered: function(hovered) { if (hovered) seg.hoveredIndex(cell.index) }
+        }
+      }
+    }
+  }
+
+  // Label on the left, value on the right, as the built-in panels pair them.
+  component CleanPair: Row {
+    id: pair
+
+    property string label: ""
+    property string value: ""
+
+    width: parent ? parent.width : 0
+    spacing: Style.space(8)
+
+    Text {
+      id: pairLabel
+      text: pair.label
+      color: root.barFg
+      opacity: 0.6
+      font.family: root.barFont
+      font.pixelSize: Style.font.bodySmall
+      elide: Text.ElideRight
+    }
+
+    Item {
+      width: Math.max(0, pair.width - pairLabel.implicitWidth - pairValue.implicitWidth - pair.spacing * 2)
+      height: 1
+    }
+
+    Text {
+      id: pairValue
+      text: pair.value
+      color: root.barFg
+      font.family: root.barFont
+      font.pixelSize: Style.font.bodySmall
+      elide: Text.ElideRight
     }
   }
 

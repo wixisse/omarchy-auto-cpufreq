@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "othmane-wadi.autocpufreq",
   "name": "Auto CPU Freq",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "author": "othmane-wadi",
   "license": "MIT",
   "description": "Battery, auto-cpufreq power state, and CPU power tuning from the Omarchy bar.",
@@ -21,6 +21,24 @@
     "allowMultiple": false,
     "defaultSection": "right",
     "defaults": {},
-    "schema": []
+    "schema": [
+      {
+        "key": "style",
+        "type": "enum",
+        "label": "Popover style",
+        "options": [
+          "Clean",
+          "Preamp"
+        ],
+        "defaultValue": "Clean",
+        "description": "Clean is the compact native layout. Preamp is the original denser layout with status phrases and live views."
+      },
+      {
+        "key": "showPercentage",
+        "type": "boolean",
+        "label": "Show battery percentage next to the bar icon",
+        "defaultValue": false
+      }
+    ]
   }
 }
