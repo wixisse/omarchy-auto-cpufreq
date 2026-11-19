@@ -117,6 +117,101 @@ Panel {
     return d && d.isPresent && !UPower.onBattery && !root.batteryFlowIdle
   }
 
+  // -------------------------------------------------------------------------
+  // Time left / time to full.
+  //
+  // Many laptops report neither current_now nor power_now, so UPower hands us
+  // energy-rate 0 W and no timeToEmpty. When the daemon's `time` is empty we
+  // measure how fast the battery's energy moves over a rolling window and
+  // estimate the remaining time from that.
+  // -------------------------------------------------------------------------
+  readonly property real batteryEnergy: {
+    var d = UPower.displayDevice
+    return d && d.isPresent ? Number(d.energy) || 0 : 0
+  }
+  readonly property real batteryEnergyFull: {
+    var d = UPower.displayDevice
+    return d && d.isPresent ? Number(d.energyCapacity) || 0 : 0
+  }
+
+  property var drainSamples: []
+  property real drainWatts: 0
+  property real drainHoursLeft: 0
+  property real drainHoursToFull: 0
+
+  function resetDrain() {
+    root.drainSamples = []
+    root.drainWatts = 0
+    root.drainHoursLeft = 0
+    root.drainHoursToFull = 0
+  }
+
+  function sampleDrain() {
+    if (!root.batteryPresent) return
+    var energy = root.batteryEnergy
+    if (!(energy > 0)) return
+
+    var now = Date.now()
+    var list = root.drainSamples.slice()
+    list.push({ t: now, e: energy })
+
+    // Keep ten minutes: enough for a steady trend without growing forever.
+    var cutoff = now - 10 * 60 * 1000
+    while (list.length > 2 && list[0].t < cutoff) list.shift()
+    root.drainSamples = list
+
+    var trend = Model.energyTrend(list, now, 60000)
+    if (!trend) return
+
+    if (root.discharging && !trend.rising) {
+      root.drainWatts = trend.watts
+      root.drainHoursLeft = trend.watts > 0 ? energy / trend.watts : 0
+    } else if (root.charging && trend.rising) {
+      root.drainWatts = trend.watts
+      var room = root.batteryEnergyFull - energy
+      root.drainHoursToFull = trend.watts > 0 && room > 0 ? room / trend.watts : 0
+    }
+  }
+
+  onDischargingChanged: root.resetDrain()
+
+  Timer {
+    interval: 30000
+    running: root.batteryPresent
+    repeat: true
+    triggeredOnStart: true
+    onTriggered: root.sampleDrain()
+  }
+
+  function wattsFrom(text) {
+    var m = String(text || "").match(/([0-9]+(?:\.[0-9]+)?)\s*W/i)
+    return m ? Number(m[1]) : 0
+  }
+
+  readonly property string timeLeftText: {
+    if (!root.discharging || root.chargeThresholdActive) return "—"
+    var reported = String(root.batteryInfo.time || "").trim()
+    if (reported !== "") return reported
+    if (root.drainHoursLeft > 0) return Model.formatHours(root.drainHoursLeft)
+    return root.drainSamples.length > 0 ? "estimating…" : "—"
+  }
+
+  readonly property string timeToFullText: {
+    if (root.discharging || root.batteryFlowIdle) return "—"
+    var reported = String(root.batteryInfo.time || "").trim()
+    if (reported !== "") return reported
+    if (root.drainHoursToFull > 0) return Model.formatHours(root.drainHoursToFull)
+    return root.drainSamples.length > 0 ? "estimating…" : "—"
+  }
+
+  readonly property string rateText: {
+    if (root.batteryFlowIdle) return "—"
+    var reported = root.wattsFrom(root.batteryInfo.rate)
+    if (reported > 0.1) return String(root.batteryInfo.rate).trim()
+    if (root.drainWatts > 0.1) return root.drainWatts.toFixed(1) + "W"
+    return "—"
+  }
+
   readonly property var chargingPhrases: [
     "Pumping power", "Injecting electrons", "Pouring juice",
     "Amassing watts", "Hoarding joules", "Topping reserves", "Soaking amps"
@@ -393,7 +488,7 @@ Panel {
             PText {
               anchors.right: parent.right
               color: pal.fg
-              text: root.chargeThresholdActive ? "holding" : (root.batteryInfo.rate || "")
+              text: root.chargeThresholdActive ? "holding" : root.rateText
             }
           }
 
@@ -420,11 +515,12 @@ Panel {
               spacing: 4
               InfoPair {
                 label: root.chargeThresholdActive ? "Charge limit" : (root.discharging ? "Time left" : "Time to full")
-                value: root.chargeThresholdActive ? (root.batteryInfo.threshold || "-") : (root.batteryFlowIdle ? "-" : (root.batteryInfo.time || "—"))
+                value: root.chargeThresholdActive ? (root.batteryInfo.threshold || "-")
+                  : (root.discharging ? root.timeLeftText : root.timeToFullText)
               }
               InfoPair {
                 label: root.chargeThresholdActive ? "Battery state" : (root.discharging ? "Discharging" : "Charging")
-                value: root.chargeThresholdActive ? "Holding" : (root.batteryFull ? "-" : (root.batteryInfo.rate || ""))
+                value: root.chargeThresholdActive ? "Holding" : root.rateText
               }
             }
           }
@@ -637,17 +733,17 @@ Panel {
 
           CleanPair {
             label: "Time left"
-            value: root.discharging ? (root.batteryInfo.time || "—") : "—"
+            value: root.timeLeftText
           }
 
           CleanPair {
             label: "Time to full"
-            value: !root.discharging && !root.batteryFlowIdle ? (root.batteryInfo.time || "—") : "—"
+            value: root.timeToFullText
           }
 
           CleanPair {
             label: "Rate"
-            value: root.batteryFlowIdle ? "-" : (root.batteryInfo.rate || "—")
+            value: root.rateText
           }
         }
 

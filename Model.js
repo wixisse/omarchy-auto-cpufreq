@@ -124,6 +124,50 @@ function pretty(value) {
   return v.replace(/_/g, " ").replace(/\b\w/g, function(c) { return c.toUpperCase() })
 }
 
+// ---------------------------------------------------------------------------
+// Drain estimate — for batteries whose firmware exposes no current_now /
+// power_now. UPower then reports a zero energy-rate and no time-to-empty, so
+// the plugin measures how fast `energy` moves over a rolling window instead.
+// `samples` is [{ t: ms, e: Wh }] in time order.
+// ---------------------------------------------------------------------------
+
+function energyTrend(samples, now, minSpanMs) {
+  var list = Array.isArray(samples) ? samples : []
+  if (list.length < 2) return null
+  var last = list[list.length - 1]
+  if (!last || !(Number(last.e) > 0)) return null
+
+  var span = Math.max(0, Number(minSpanMs) || 0)
+  var base = null
+  for (var i = 0; i < list.length; i++) {
+    if (now - list[i].t >= span) {
+      base = list[i]
+      break
+    }
+  }
+  if (!base) return null
+
+  var hours = (now - base.t) / 3600000
+  var delta = Number(last.e) - Number(base.e)
+  if (!(hours > 0) || !(Math.abs(delta) > 0)) return null
+
+  // Below roughly 0.1 W the reading is noise, not a trend.
+  var watts = Math.abs(delta) / hours
+  if (!(watts > 0.1)) return null
+  return { watts: watts, rising: delta > 0 }
+}
+
+function formatHours(hours) {
+  var value = Number(hours)
+  if (!(value > 0) || !isFinite(value)) return ""
+  var minutes = Math.round(value * 60)
+  if (minutes < 1) return "<1m"
+  if (minutes < 60) return minutes + "m"
+  var h = Math.floor(minutes / 60)
+  var m = minutes % 60
+  return m === 0 ? h + "h" : h + "h " + m + "m"
+}
+
 function daemonLabel(installed, active) {
   if (installed !== "1") return "Not installed"
   return active === "1" ? "Running" : "Stopped"
@@ -144,6 +188,8 @@ if (typeof module !== "undefined") {
     turboIndex: turboIndex,
     modeIcon: modeIcon,
     pretty: pretty,
+    energyTrend: energyTrend,
+    formatHours: formatHours,
     daemonLabel: daemonLabel
   }
 }

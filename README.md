@@ -88,7 +88,12 @@ bash extras/install.sh --daemon-only           # backend only
 - **Left-click** the bar icon to open the popover.
 - **Right-click** it to show or hide the battery percentage.
 - Pick **Auto / Saver / Perf** and **turbo Auto / Never / Always** from the chips.
-- Use the stats and monitor buttons to open the live auto-cpufreq views.
+- In the Preamp style, the stats and monitor buttons open the live auto-cpufreq views.
+
+Time left and rate fall back to a local estimate when the firmware reports no
+current draw (some laptops expose neither `current_now` nor `power_now`): the
+plugin watches how fast the battery's energy changes over a rolling minute. The
+first value appears about a minute after the shell starts on battery.
 
 ## Update
 
