@@ -35,6 +35,31 @@ Panel {
   readonly property var svc: bar && bar.shell ? bar.shell.serviceFor(root.moduleName) : null
   readonly property var st: svc ? (svc.status || ({})) : localState
 
+  // The shell's battery service keeps the 24-hour tallies the chart reads in
+  // its state directory. Third-party plugins cannot look first-party services
+  // up, so read the file it writes; a missing file just hides the chart.
+  readonly property string stateHome: {
+    var value = String(Quickshell.env("XDG_STATE_HOME") || "")
+    if (value !== "") return value
+    return String(Quickshell.env("HOME") || "") + "/.local/state"
+  }
+  property var usage: Model.usageChart(null, 0)
+  readonly property bool usageMeasured: !!root.usage && root.usage.measured > 0
+  // Rebuild only when the file or the hour changed, so a hover on the chart
+  // is not torn down by the five-second refresh.
+  property string usageRaw: ""
+  property int usageHour: -1
+
+  FileView {
+    id: usageFile
+    path: root.stateHome + "/omarchy/battery/usage.json"
+    watchChanges: true
+    blockLoading: true
+    printErrors: false
+    onLoaded: root.loadUsage()
+    onFileChanged: root.loadUsage()
+  }
+
   readonly property var modes: Model.modes()
   readonly property var turboModes: Model.turboModes()
 
@@ -266,12 +291,43 @@ Panel {
     return modeLabel()
   }
 
+  function loadUsage() {
+    var raw = usageFile.text()
+    var hour = Math.floor(Date.now() / 3600000)
+    if (raw === root.usageRaw && hour === root.usageHour) return
+    root.usageRaw = raw
+    root.usageHour = hour
+    root.usage = Model.usageChart(Model.parseUsage(raw),
+      Math.floor(Date.now() / 1000))
+  }
+
   function refresh() {
+    root.loadUsage()
     if (!root.batteryPresent) return
     if (!batteryProc.running) batteryProc.running = true
     if (svc) svc.refresh()
     else if (!statusProc.running) statusProc.running = true
   }
+
+  // "18:00" in the shell's locale, for the chart's hover tooltip.
+  function usageTime(seconds) {
+    return Qt.locale().toString(new Date(seconds * 1000), "HH:mm")
+  }
+
+  function usageTooltip(hour) {
+    if (!hour) return ""
+    var from = root.usageTime(hour.start)
+    var to = root.usageTime(hour.start + 3600)
+    // A single-digit change keeps a decimal, unless that decimal is zero.
+    var change = Math.abs(hour.change) < 9.95 ? Math.round(hour.change * 10) / 10 : Math.round(hour.change)
+    if (hour.level < 0 || change === 0) return from + " – " + to
+    return from + " – " + to + (change > 0 ? " gained " : " used ") + Math.abs(change) + "%"
+  }
+
+  readonly property string usageScreenText: root.usageMeasured
+    ? (root.usage.screen > 0 ? Model.formatHours(root.usage.screen / 3600) : "0m")
+    : ""
+  readonly property string usageUsedText: root.usageMeasured ? Math.round(root.usage.used) + "%" : ""
 
   function updateBattery(raw) {
     var next = Model.parseKeyValue(raw)
@@ -829,6 +885,138 @@ Panel {
             visible: root.healthText !== ""
             label: "Health"
             value: root.healthText
+          }
+        }
+
+        // Last 24 hours, from the shell's battery service: one column per
+        // hour for the charge level, a strip for the time on external power,
+        // and the hour's numbers on hover.
+        PanelSeparator {
+          visible: root.usageMeasured
+          foreground: root.barFg
+        }
+
+        Column {
+          visible: root.usageMeasured
+          width: parent.width
+          spacing: Style.spacing.xl
+
+          PanelSectionHeader {
+            text: "BATTERY HISTORY"
+            foreground: root.barFg
+            fontFamily: root.barFont
+          }
+
+          Item {
+            id: historyChart
+            width: parent.width
+            implicitHeight: levelHeight + Style.space(3) + stripHeight
+
+            readonly property real slot: width / 24
+            readonly property int levelHeight: Style.space(36)
+            readonly property int stripHeight: Style.space(3)
+            readonly property int hoveredIndex: chartMouse.containsMouse
+              ? Math.max(0, Math.min(23, Math.floor(chartMouse.mouseX / slot))) : -1
+            readonly property var hovered: hoveredIndex >= 0
+              ? root.usage.columns[hoveredIndex] : null
+
+            Repeater {
+              model: root.usage.columns
+
+              Item {
+                id: hourColumn
+                required property var modelData
+                required property int index
+
+                x: Math.round(index * historyChart.slot)
+                width: Math.round((index + 1) * historyChart.slot) - x - 1
+                height: historyChart.implicitHeight
+
+                Rectangle {
+                  visible: historyChart.hoveredIndex === hourColumn.index
+                  x: -1
+                  y: -Style.space(2)
+                  width: parent.width + 2
+                  height: parent.height + Style.space(4)
+                  radius: Style.space(2)
+                  color: Qt.rgba(root.barFg.r, root.barFg.g, root.barFg.b, 0.14)
+                }
+
+                Rectangle {
+                  visible: hourColumn.modelData.level >= 0
+                  width: parent.width
+                  height: Math.max(1, Math.round(historyChart.levelHeight
+                    * hourColumn.modelData.level / 100))
+                  y: historyChart.levelHeight - height
+                  radius: 1
+                  color: root.barFg
+                  opacity: hourColumn.modelData.measured ? 0.9 : 0.3
+                }
+
+                Rectangle {
+                  y: historyChart.implicitHeight - height
+                  width: parent.width
+                  height: historyChart.stripHeight
+                  color: Qt.rgba(root.barFg.r, root.barFg.g, root.barFg.b, 0.12)
+
+                  Rectangle {
+                    width: Math.round(parent.width * hourColumn.modelData.plugged / 3600)
+                    height: parent.height
+                    color: Style.selectedStateColor(root.barFg, Color.accent)
+                  }
+                }
+              }
+            }
+
+            MouseArea {
+              id: chartMouse
+              anchors.fill: parent
+              hoverEnabled: true
+            }
+
+            // An in-scene label rather than a ToolTip popup: a popup over the
+            // chart takes the pointer hover away from the MouseArea and the
+            // label flickers. Styled from the theme's tooltip tokens.
+            Rectangle {
+              id: historyTip
+              visible: historyChart.hovered !== null
+              width: historyTipLabel.implicitWidth + Style.spacing.controlPaddingX * 2
+              height: historyTipLabel.implicitHeight + Style.spacing.controlPaddingY * 2
+              x: Math.max(0, Math.min(historyChart.width - width,
+                (historyChart.hoveredIndex + 0.5) * historyChart.slot - width / 2))
+              y: -height - Style.space(6)
+              radius: Style.cornerRadius
+              color: Color.tooltip.background
+              border.width: Style.normalBorderWidth
+              border.color: Color.tooltip.border
+
+              Text {
+                id: historyTipLabel
+                anchors.centerIn: parent
+                text: root.usageTooltip(historyChart.hovered)
+                textFormat: Text.PlainText
+                color: Color.tooltip.text
+                font.family: root.barFont
+                font.pixelSize: Style.font.bodySmall
+              }
+            }
+          }
+
+          Row {
+            width: parent.width
+            spacing: Style.space(20)
+
+            CleanPair {
+              width: (parent.width - parent.spacing) / 2
+              label: "Screen on (24h)"
+              value: root.usageScreenText
+            }
+
+            CleanPair {
+              width: (parent.width - parent.spacing) / 2
+              label: "Used (24h)"
+              value: root.usageUsedText
+            }
           }
         }
 

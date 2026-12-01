@@ -26,6 +26,17 @@ function parseKeyValue(raw) {
   return next
 }
 
+// The battery service's usage.json: hourly tallies keyed by epoch seconds.
+// Unreadable or half-written content reads as an empty history.
+function parseUsage(text) {
+  try {
+    var parsed = JSON.parse(String(text || ""))
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {}
+  } catch (e) {
+    return {}
+  }
+}
+
 function batteryFraction(device) {
   return device && device.isPresent ? Math.max(0, Math.min(1, device.percentage)) : 0
 }
@@ -196,6 +207,56 @@ function energyTrend(samples, now, minSpanMs) {
   return { watts: watts, rising: delta > 0 }
 }
 
+// ---------------------------------------------------------------------------
+// The last 24 hours, oldest first, from the Omarchy battery service's hourly
+// tallies. An hour with no level of its own (asleep or off) sits on the line
+// between its neighbours, marked unmeasured; `change` is the level against the
+// hour before, and `used` adds up the drops the service counted.
+//
+// Ported from the built-in power panel. Returns no measured columns when the
+// service is missing, so the popover can hide the chart entirely.
+// ---------------------------------------------------------------------------
+
+function usageChart(hours, nowSeconds) {
+  var tallies = hours || {}
+  var current = nowSeconds - nowSeconds % 3600
+  var columns = []
+  for (var i = 23; i >= 0; i--) {
+    var start = current - i * 3600
+    var hour = tallies[start] || {}
+    columns.push({
+      start: start,
+      level: typeof hour.level === "number" ? hour.level : -1,
+      measured: typeof hour.level === "number",
+      screen: Math.min(3600, hour.screen || 0),
+      plugged: Math.min(3600, hour.plugged || 0),
+      change: 0
+    })
+  }
+
+  var before = -1
+  for (var c = 0; c < columns.length; c++) {
+    if (!columns[c].measured) continue
+    if (before >= 0) {
+      for (var gap = before + 1; gap < c; gap++)
+        columns[gap].level = columns[before].level + (columns[c].level - columns[before].level) * (gap - before) / (c - before)
+    }
+    before = c
+  }
+
+  var screen = 0
+  var used = 0
+  var measured = 0
+  for (var n = 0; n < columns.length; n++) {
+    screen += columns[n].screen
+    used += (tallies[columns[n].start] || {}).used || 0
+    if (columns[n].measured) measured++
+    if (n > 0 && columns[n - 1].level >= 0 && columns[n].level >= 0)
+      columns[n].change = columns[n].level - columns[n - 1].level
+  }
+  return { columns: columns, screen: screen, used: used, measured: measured }
+}
+
 function formatHours(hours) {
   var value = Number(hours)
   if (!(value > 0) || !isFinite(value)) return ""
@@ -217,6 +278,7 @@ if (typeof module !== "undefined") {
     clampIndex: clampIndex,
     selectProfileIndex: selectProfileIndex,
     parseKeyValue: parseKeyValue,
+    parseUsage: parseUsage,
     batteryFraction: batteryFraction,
     chargeThresholdActive: chargeThresholdActive,
     batteryIcon: batteryIcon,
@@ -231,6 +293,7 @@ if (typeof module !== "undefined") {
     modeIcon: modeIcon,
     pretty: pretty,
     energyTrend: energyTrend,
+    usageChart: usageChart,
     formatHours: formatHours,
     daemonLabel: daemonLabel
   }

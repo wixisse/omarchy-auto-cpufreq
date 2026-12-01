@@ -17,8 +17,8 @@ percentage beside the bar icon.
 Two popover styles, picked in the widget settings:
 
 - **Clean** (default) — built from the shell's own panel components: battery
-  hero, charge level, time left / time to full, rate, health, and the two
-  pickers.
+  hero, charge level, time left / time to full, rate, health, the last 24
+  hours, and the two pickers.
 - **Preamp** — the original denser layout with status phrases, battery health,
   the last sleep's drain, and the live `--stats` / `--monitor` views.
 
@@ -99,6 +99,12 @@ first value appears about a minute after the shell starts on battery.
 Battery health (full capacity versus design capacity) and the last sleep's
 drain come from `omarchy-battery-status --shell`; each row stays hidden when the
 machine does not report it.
+
+The 24-hour chart in the Clean style reads the hourly tallies Omarchy's own
+battery service writes to `$XDG_STATE_HOME/omarchy/battery/usage.json` (usually
+`~/.local/state/omarchy/battery/usage.json`). Each column is one hour's charge
+level, with a strip for the time spent on external power; hovering an hour
+shows the level change. The section hides itself when that file does not exist.
 
 ## Update
 
