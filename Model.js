@@ -30,7 +30,12 @@ function batteryFraction(device) {
   return device && device.isPresent ? Math.max(0, Math.min(1, device.percentage)) : 0
 }
 
-function chargeThresholdActive(device, onBattery, states) {
+// rateFresh is false while the charge rate still dates from before external
+// power arrived. A battery that reports its rate every half minute reads
+// "charging at 0 W" until then, which is not a threshold holding it.
+// limitState is the script's limit_state ("on"/"off"/"once"), so an
+// explicitly disabled limit never reads as holding.
+function chargeThresholdActive(device, onBattery, states, rateFresh, limitState) {
   var d = device || {}
   var s = states || {}
   if (!(d && d.isPresent && !onBattery)) return false
@@ -40,11 +45,13 @@ function chargeThresholdActive(device, onBattery, states) {
   if (d.state === s.PendingCharge) return true
   if (d.state === s.FullyCharged && fraction < 0.99) return true
   if (d.state !== s.Charging || fraction >= 0.99) return false
+  if (rateFresh === false) return false
+  if (limitState === "off" || limitState === "once") return false
 
   return Number(d.changeRate || 0) <= 0.2 || Number(d.timeToFull || 0) >= 8 * 60 * 60
 }
 
-function batteryIcon(device, onBattery, states) {
+function batteryIcon(device, onBattery, states, rateFresh, limitState) {
   var d = device || {}
   if (!d.isPresent) return ""
 
@@ -53,7 +60,7 @@ function batteryIcon(device, onBattery, states) {
   var levels = ["\uf244", "\uf243", "\uf242", "\uf241", "\uf240"]
   var chargingGlyph = "\uf0e7"
   var index = Math.max(0, Math.min(4, Math.round((Number(d.percentage) || 0) * 4)))
-  var threshold = chargeThresholdActive(d, onBattery, states)
+  var threshold = chargeThresholdActive(d, onBattery, states, rateFresh, limitState)
 
   if (threshold) return levels[index]
   if (d.state === states.FullyCharged) return levels[4]
@@ -61,15 +68,47 @@ function batteryIcon(device, onBattery, states) {
   return levels[index]
 }
 
-function modeLabel(device, onBattery, states) {
+function modeLabel(device, onBattery, states, rateFresh, limitState) {
   var d = device || {}
   if (!d.isPresent) return ""
 
   var percentage = d.isPresent ? d.percentage : 0
-  if (chargeThresholdActive(d, onBattery, states)) return "Threshold"
+  if (chargeThresholdActive(d, onBattery, states, rateFresh, limitState)) return "Threshold"
   if (onBattery) return "On battery"
   if (!onBattery && percentage >= 1) return "Fully charged"
   return "Charging"
+}
+
+// ---------------------------------------------------------------------------
+// Sleep telemetry written by the system sleep hook and reported by
+// omarchy-battery-status. Empty strings when there is nothing to show, so the
+// row can stay hidden on machines that do not log it.
+// ---------------------------------------------------------------------------
+
+function sleepDrainShort(batteryInfo) {
+  var info = batteryInfo || {}
+  if (!info.sleep_duration) return ""
+  if (info.sleep_drain_pct_hr) return String(info.sleep_drain_pct_hr)
+  if (info.sleep_drain_w) return String(info.sleep_drain_w)
+  return String(info.sleep_duration)
+}
+
+function sleepDrainTooltip(batteryInfo) {
+  var info = batteryInfo || {}
+  if (!info.sleep_duration) return ""
+  var parts = [String(info.sleep_duration)]
+  if (info.sleep_drain_pct) parts.push("−" + info.sleep_drain_pct)
+  if (info.sleep_drain_pct_hr) parts.push(String(info.sleep_drain_pct_hr))
+  if (info.sleep_drain_w) parts.push(String(info.sleep_drain_w))
+  if (info.sleep_mode === "s2idle" && info.sleep_s0ix) parts.push("S0ix " + info.sleep_s0ix)
+  return parts.join(" · ")
+}
+
+function sleepLowS0ix(batteryInfo) {
+  var info = batteryInfo || {}
+  if (info.sleep_mode !== "s2idle" || !info.sleep_s0ix) return false
+  var n = parseFloat(String(info.sleep_s0ix).replace("%", ""))
+  return !isNaN(n) && n < 80
 }
 
 // ---------------------------------------------------------------------------
@@ -182,6 +221,9 @@ if (typeof module !== "undefined") {
     chargeThresholdActive: chargeThresholdActive,
     batteryIcon: batteryIcon,
     modeLabel: modeLabel,
+    sleepDrainShort: sleepDrainShort,
+    sleepDrainTooltip: sleepDrainTooltip,
+    sleepLowS0ix: sleepLowS0ix,
     modes: modes,
     turboModes: turboModes,
     modeIndex: modeIndex,

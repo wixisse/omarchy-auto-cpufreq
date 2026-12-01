@@ -82,11 +82,13 @@ Panel {
   }
 
   function modeLabel() {
-    return Model.modeLabel(UPower.displayDevice, root.discharging, upowerStates())
+    return Model.modeLabel(UPower.displayDevice, root.discharging, upowerStates(),
+      root.chargeRateFresh, root.batteryInfo.limit_state)
   }
 
   function batteryIcon() {
-    return Model.batteryIcon(UPower.displayDevice, root.discharging, upowerStates())
+    return Model.batteryIcon(UPower.displayDevice, root.discharging, upowerStates(),
+      root.chargeRateFresh, root.batteryInfo.limit_state)
   }
 
   function tooltip() {
@@ -105,9 +107,13 @@ Panel {
     var device = UPower.displayDevice
     return !!(device && device.isPresent && UPower.onBattery)
   }
+  // The battery script marks a charge limit holding the level as "holding";
+  // trust that first, then fall back to UPower's state and rate.
   readonly property bool chargeThresholdActive: {
+    if (root.batteryInfo.state === "holding") return true
     var device = UPower.displayDevice
-    return Model.chargeThresholdActive(device, root.discharging, upowerStates())
+    return Model.chargeThresholdActive(device, root.discharging, upowerStates(),
+      root.chargeRateFresh, root.batteryInfo.limit_state)
   }
   readonly property bool batteryFull: fullyCharged || (!root.discharging && batteryFraction >= 1)
   readonly property bool batteryFlowIdle: batteryFull || chargeThresholdActive
@@ -115,6 +121,16 @@ Panel {
   readonly property bool charging: {
     var d = UPower.displayDevice
     return d && d.isPresent && !UPower.onBattery && !root.batteryFlowIdle
+  }
+
+  // False from the moment external power arrives until the battery has had
+  // time to report a charge rate measured with it. Some batteries refresh the
+  // rate only every half minute, and until then it reads 0 W.
+  property bool chargeRateFresh: true
+  Timer {
+    id: chargeRateSettle
+    interval: 90000
+    onTriggered: root.chargeRateFresh = true
   }
 
   // -------------------------------------------------------------------------
@@ -173,7 +189,12 @@ Panel {
     }
   }
 
-  onDischargingChanged: root.resetDrain()
+  onDischargingChanged: {
+    root.resetDrain()
+    root.chargeRateFresh = root.discharging
+    if (root.discharging) chargeRateSettle.stop()
+    else chargeRateSettle.restart()
+  }
 
   Timer {
     interval: 30000
@@ -212,6 +233,13 @@ Panel {
     return "—"
   }
 
+  // Battery health and the last sleep's drain come straight from the script;
+  // both are optional, so their rows hide when the machine has no figures.
+  readonly property string healthText: String(root.batteryInfo.health || "").trim()
+  readonly property string sleepShort: Model.sleepDrainShort(root.batteryInfo)
+  readonly property string sleepTooltip: Model.sleepDrainTooltip(root.batteryInfo)
+  readonly property bool sleepLowS0ix: Model.sleepLowS0ix(root.batteryInfo)
+
   readonly property var chargingPhrases: [
     "Pumping power", "Injecting electrons", "Pouring juice",
     "Amassing watts", "Hoarding joules", "Topping reserves", "Soaking amps"
@@ -229,6 +257,10 @@ Panel {
   }
   readonly property bool rotatingPhrases: activePhrases.length > 0
   readonly property string heroStatusText: {
+    if (chargeThresholdActive) {
+      var limit = String(root.batteryInfo.threshold || "").trim()
+      return limit !== "" ? "Holding at " + limit : "Holding"
+    }
     if (fullyCharged) return "Fully charged"
     if (rotatingPhrases) return activePhrases[phraseIndex % activePhrases.length]
     return modeLabel()
@@ -507,6 +539,11 @@ Panel {
               width: (parent.width - parent.spacing) / 2
               spacing: 4
               InfoPair { label: "Battery size"; value: root.batteryInfo.size || "" }
+              InfoPair {
+                visible: root.healthText !== ""
+                label: "Battery health"
+                value: root.healthText
+              }
               InfoPair { label: "Charge cycles"; value: root.batteryInfo.cycles || "—" }
             }
 
@@ -521,6 +558,33 @@ Panel {
               InfoPair {
                 label: root.chargeThresholdActive ? "Battery state" : (root.discharging ? "Discharging" : "Charging")
                 value: root.chargeThresholdActive ? "Holding" : root.rateText
+              }
+
+              // Last sleep's drain, with the full breakdown on hover. Hidden
+              // when the sleep hook has not recorded a session yet.
+              Item {
+                visible: root.sleepShort !== ""
+                width: parent.width
+                implicitHeight: sleepPair.implicitHeight
+
+                InfoPair {
+                  id: sleepPair
+                  label: "Last sleep"
+                  value: root.sleepShort
+                  valueColor: root.sleepLowS0ix ? pal.rd : pal.fg
+                }
+
+                MouseArea {
+                  id: sleepMouse
+                  anchors.fill: parent
+                  hoverEnabled: true
+                }
+
+                PanelToolTip {
+                  visible: root.sleepTooltip !== "" && sleepMouse.containsMouse
+                  text: root.sleepTooltip
+                  fontFamily: root.barFont
+                }
               }
             }
           }
@@ -679,7 +743,11 @@ Panel {
 
             Text {
               width: parent.width
-              text: root.modeLabel().toUpperCase()
+              text: (root.chargeThresholdActive
+                ? (String(root.batteryInfo.threshold || "").trim() !== ""
+                  ? "Holding at " + root.batteryInfo.threshold
+                  : "Holding")
+                : root.modeLabel()).toUpperCase()
               color: Qt.darker(root.barFg, 1.4)
               font.family: root.barFont
               font.pixelSize: Style.font.caption
@@ -714,6 +782,7 @@ Panel {
           }
 
           Rectangle {
+            id: cleanFill
             anchors.left: cleanTrack.left
             anchors.verticalCenter: cleanTrack.verticalCenter
             height: cleanTrack.height
@@ -722,6 +791,16 @@ Panel {
             width: Math.max(cleanTrack.height, cleanTrack.width * root.batteryFraction)
             Behavior on width {
               NumberAnimation { duration: Style.duration(320); easing.type: Easing.OutCubic }
+            }
+
+            // Subtle pulse while charging — visible signal that energy is
+            // flowing in, as the built-in power panel does.
+            SequentialAnimation on opacity {
+              running: root.charging && !root.fullyCharged && root.opened && !Style.reduceMotion
+              loops: Animation.Infinite
+              alwaysRunToEnd: true
+              NumberAnimation { from: 1.0; to: 0.55; duration: Style.duration(950); easing.type: Easing.InOutSine }
+              NumberAnimation { from: 0.55; to: 1.0; duration: Style.duration(950); easing.type: Easing.InOutSine }
             }
           }
         }
@@ -744,6 +823,12 @@ Panel {
           CleanPair {
             label: "Rate"
             value: root.rateText
+          }
+
+          CleanPair {
+            visible: root.healthText !== ""
+            label: "Health"
+            value: root.healthText
           }
         }
 
@@ -994,6 +1079,7 @@ Panel {
   component InfoPair: Item {
     property string label: ""
     property string value: ""
+    property color valueColor: pal.fg
 
     width: parent ? parent.width : 0
     height: Math.max(labelText.implicitHeight, valueText.implicitHeight)
@@ -1014,7 +1100,7 @@ Panel {
       width: Math.max(0, parent.width - labelText.implicitWidth - 16)
       horizontalAlignment: Text.AlignRight
       elide: Text.ElideRight
-      color: pal.fg
+      color: parent.valueColor
       font.pixelSize: 12
       text: parent.value
     }

@@ -17,9 +17,10 @@ percentage beside the bar icon.
 Two popover styles, picked in the widget settings:
 
 - **Clean** (default) — built from the shell's own panel components: battery
-  hero, charge level, time left / time to full, rate, and the two pickers.
-- **Preamp** — the original denser layout with status phrases and the live
-  `--stats` / `--monitor` views.
+  hero, charge level, time left / time to full, rate, health, and the two
+  pickers.
+- **Preamp** — the original denser layout with status phrases, battery health,
+  the last sleep's drain, and the live `--stats` / `--monitor` views.
 
 The Clean style follows the active Omarchy theme (`shell.toml` and
 `colors.toml`); the Preamp style reads `colors.toml` directly.
@@ -94,6 +95,10 @@ Time left and rate fall back to a local estimate when the firmware reports no
 current draw (some laptops expose neither `current_now` nor `power_now`): the
 plugin watches how fast the battery's energy changes over a rolling minute. The
 first value appears about a minute after the shell starts on battery.
+
+Battery health (full capacity versus design capacity) and the last sleep's
+drain come from `omarchy-battery-status --shell`; each row stays hidden when the
+machine does not report it.
 
 ## Update
 
