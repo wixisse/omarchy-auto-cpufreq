@@ -1186,6 +1186,10 @@ Panel {
       ? (width - spacing * (options.length - 1)) / options.length
       : 0
 
+    // The theme's selected-border color, with the alpha already applied.
+    readonly property color selectedBorderColor: Border.controlSpec(
+      "selected", root.barFg, Color.accent).color
+
     Repeater {
       model: seg.options
 
@@ -1224,6 +1228,17 @@ Panel {
           verticalPadding: Style.spacing.controlPaddingY + Style.space(2)
           onClicked: seg.picked(String(cell.modelData.id))
           onHovered: function(hovered) { if (hovered) seg.hoveredIndex(cell.index) }
+        }
+
+        // The theme ships selected-border-width = 0, so the kit paints no
+        // outline on a selected button. Force a hairline in the theme's
+        // selected-border color, over the hover/focus border the Button draws.
+        BorderSurface {
+          anchors.fill: parent
+          radius: Style.cornerRadius
+          visible: chip.selected
+          color: "transparent"
+          borderSpec: Border.flat(seg.selectedBorderColor, 1)
         }
       }
     }
